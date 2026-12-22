@@ -382,6 +382,70 @@ class MapProjection:
         self.xlonc = xlonc
 
 
+def file_map_projection(proj, ncfile, grids):
+    """ Returns the map projection for the field in an open ERA5 netCDF file.
+    Global files (640 x 1280 Gaussian, 721 x 1440 lat/lon) keep the fixed
+    projection unchanged, so their output is the same as before. For a
+    regional subset of these grids, the grid start is taken from the first
+    latitude and longitude in the file.
+
+    The grids dictionary is kept by the caller for the whole run. It holds the
+    grid (start and size) of the first file read for each projection type.
+    A RuntimeError exception is raised if a file covers a different region of
+    the same grid, if its grid spacing is not that of the ERA5 grid, or if a
+    regional Gaussian grid does not begin at the first Gaussian latitude.
+    """
+    import copy
+
+    nlat = ncfile.dimensions['latitude'].size
+    nlon = ncfile.dimensions['longitude'].size
+    lats = ncfile.variables['latitude']
+    lons = ncfile.variables['longitude']
+    startLat = float(lats[0])
+    startLon = float(lons[0])
+
+    # All files on one grid must cover the same region, since some fields are
+    # computed from several files.
+    grid = (round(startLat, 4), round(startLon, 4), nlat, nlon)
+    if proj.projType not in grids:
+        grids[proj.projType] = (grid, ncfile.filepath())
+    elif grids[proj.projType][0] != grid:
+        raise RuntimeError('Error: ' + ncfile.filepath() + ' and ' +
+                           grids[proj.projType][1] + ' cover different regions' +
+                           ' of the ERA5 grid. All input files on one grid' +
+                           ' must cover the same region.')
+
+    if proj.projType == WPSUtils.Projections.GAUSS:
+        global_shape = (640, 1280)
+    else:
+        global_shape = (721, 1440)
+    if (nlat, nlon) == global_shape:
+        return proj
+
+    if nlon > 1 and abs(float(lons[1]) - startLon - proj.deltaLon) > 1.0e-6:
+        raise RuntimeError('Error: the longitude spacing in ' +
+                           ncfile.filepath() + ' is not that of the ERA5 grid.')
+    if (proj.projType != WPSUtils.Projections.GAUSS and nlat > 1 and
+            abs(float(lats[1]) - startLat - proj.deltaLat) > 1.0e-6):
+        raise RuntimeError('Error: the latitude spacing in ' +
+                           ncfile.filepath() + ' is not that of the ERA5 grid.')
+
+    # WPS metgrid requires a Gaussian grid to begin at the first Gaussian
+    # latitude
+    if (proj.projType == WPSUtils.Projections.GAUSS and
+            abs(startLat - proj.startLat) > 0.01):
+        raise RuntimeError('Error: ' + ncfile.filepath() + ' is a regional' +
+                           ' subset of the Gaussian grid that begins at' +
+                           ' latitude {:.4f}.'.format(startLat) +
+                           ' WPS requires a Gaussian grid to begin at the' +
+                           ' first Gaussian latitude ({:.4f}).'.format(proj.startLat))
+
+    regional = copy.copy(proj)
+    regional.startLat = startLat
+    regional.startLon = startLon
+    return regional
+
+
 class MetVar:
     """ Describes a variable to be converted from netCDF to intermediate file
     format.
@@ -645,6 +709,7 @@ if __name__ == '__main__':
 
         var_set = user_var_set
 
+    grids = {}  # grid of the first input file of each projection type
     currDate = startDate
     while currDate <= endDate:
         initdate = datetime_to_string(currDate)
@@ -671,6 +736,12 @@ if __name__ == '__main__':
 
             print(e5filename)
             with Dataset(e5filename) as f:
+                try:
+                    proj = file_map_projection(v.mapProj, f, grids)
+                except RuntimeError as e:
+                    print(e.args[0])
+                    intfile.close()
+                    sys.exit(1)
                 hdate = intdate_to_string(f.variables['utc_date'][idx])
                 print('Converting ' + v.WPSname + ' at ' + hdate)
                 map_source = 'ERA5 reanalysis grid          '
