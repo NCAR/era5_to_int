@@ -96,6 +96,22 @@ ERA5 files that have been downloaded from the NSF NCAR Research Data Archive
 era5_to_int.py --path /some/data/directory/era5 2024-05-01_00
 ```
 
+The files found under the `-p`/`--path` directory may also be regional
+subsets of the global ERA5 grids, for example to save disk space and
+processing time for a limited-area simulation. A subset must keep the grid
+spacing and the point order (north to south, west to east) of the original
+grid. All files on one grid that are used in one run must cover the same
+region, because some fields are computed from several files. The start of
+the grid in the intermediate file is taken from the first latitude and
+longitude in each file. The script stops with an error if these
+conditions are not met.
+
+The WPS metgrid program requires a Gaussian grid to begin at the first
+Gaussian latitude. A subset of the model-level (Gaussian) files must
+therefore keep all rows from the northernmost row down to its southern
+limit, and may be limited in longitude and at its southern edge. Subsets
+of the 0.25-degree latitude-longitude files may start at any latitude.
+
 Processing a range of times is possible by providing as a second positional
 argument the date-time until which time records should be converted. For
 example, to converted the entire month of May 2024:
